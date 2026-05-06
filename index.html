@@ -1,0 +1,341 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Stereo Mic Test</title>
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+    body {
+      font-family: system-ui, -apple-system, sans-serif;
+      background: #0f0f13;
+      color: #e0e0e0;
+      min-height: 100vh;
+      padding: 2rem 1rem;
+    }
+
+    h1 {
+      text-align: center;
+      font-size: 1.6rem;
+      font-weight: 600;
+      letter-spacing: 0.05em;
+      margin-bottom: 0.4rem;
+    }
+
+    .subtitle {
+      text-align: center;
+      font-size: 0.85rem;
+      color: #888;
+      margin-bottom: 2rem;
+    }
+
+    .card {
+      background: #1a1a22;
+      border: 1px solid #2a2a38;
+      border-radius: 10px;
+      padding: 1.25rem 1.5rem;
+      margin: 0 auto 1.25rem;
+      max-width: 720px;
+    }
+
+    .card h2 {
+      font-size: 0.75rem;
+      text-transform: uppercase;
+      letter-spacing: 0.1em;
+      color: #666;
+      margin-bottom: 1rem;
+    }
+
+    /* Start button */
+    #startBtn {
+      display: block;
+      margin: 0 auto 1.5rem;
+      padding: 0.75rem 2.5rem;
+      font-size: 1rem;
+      font-weight: 600;
+      background: #4f6ef7;
+      color: #fff;
+      border: none;
+      border-radius: 8px;
+      cursor: pointer;
+      transition: background 0.15s;
+    }
+    #startBtn:hover { background: #3d5ce0; }
+    #startBtn:disabled { background: #333; color: #666; cursor: default; }
+
+    /* Verdict banner */
+    #verdict {
+      display: none;
+      text-align: center;
+      font-size: 1.4rem;
+      font-weight: 700;
+      letter-spacing: 0.08em;
+      padding: 1rem;
+      border-radius: 8px;
+      margin: 0 auto 1.25rem;
+      max-width: 720px;
+    }
+    #verdict.stereo  { background: #0d3320; color: #4ade80; border: 1px solid #166534; }
+    #verdict.mono    { background: #3a1a00; color: #fb923c; border: 1px solid #9a3412; }
+    #verdict.unknown { background: #1a1a1a; color: #888;    border: 1px solid #333;    }
+
+    /* Status grid */
+    .stat-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+      gap: 0.75rem;
+    }
+    .stat {
+      background: #111118;
+      border-radius: 6px;
+      padding: 0.6rem 0.8rem;
+    }
+    .stat .label { font-size: 0.7rem; color: #666; margin-bottom: 0.25rem; }
+    .stat .value { font-size: 1rem; font-weight: 600; font-variant-numeric: tabular-nums; }
+    .stat .value.good { color: #4ade80; }
+    .stat .value.warn { color: #fb923c; }
+    .stat .value.dim  { color: #555; }
+
+    /* Canvases */
+    .channels {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 1rem;
+    }
+    .channel-wrap { display: flex; flex-direction: column; gap: 0.4rem; }
+    .channel-label {
+      font-size: 0.7rem;
+      font-weight: 700;
+      letter-spacing: 0.12em;
+      text-transform: uppercase;
+    }
+    .ch-left  { color: #60a5fa; }
+    .ch-right { color: #f87171; }
+
+    canvas {
+      width: 100%;
+      height: 100px;
+      background: #111118;
+      border-radius: 6px;
+      display: block;
+    }
+
+    /* Raw info */
+    pre {
+      font-size: 0.72rem;
+      line-height: 1.5;
+      color: #888;
+      white-space: pre-wrap;
+      word-break: break-all;
+    }
+
+    #errorMsg {
+      display: none;
+      text-align: center;
+      color: #f87171;
+      font-size: 0.9rem;
+      margin: 0 auto 1rem;
+      max-width: 720px;
+    }
+  </style>
+</head>
+<body>
+
+  <h1>Stereo Mic Test</h1>
+  <p class="subtitle">Tests whether your browser delivers true stereo (2-channel) audio input</p>
+
+  <button id="startBtn">Request Microphone Access</button>
+  <p id="errorMsg"></p>
+
+  <div id="verdict"></div>
+
+  <div class="card" id="statsCard" style="display:none">
+    <h2>Stream Info</h2>
+    <div class="stat-grid" id="statGrid"></div>
+  </div>
+
+  <div class="card" id="vizCard" style="display:none">
+    <h2>Live Waveforms</h2>
+    <div class="channels">
+      <div class="channel-wrap">
+        <span class="channel-label ch-left">Left (Ch 1)</span>
+        <canvas id="canvasL" width="400" height="100"></canvas>
+      </div>
+      <div class="channel-wrap">
+        <span class="channel-label ch-right">Right (Ch 2)</span>
+        <canvas id="canvasR" width="400" height="100"></canvas>
+      </div>
+    </div>
+  </div>
+
+  <div class="card" id="rawCard" style="display:none">
+    <h2>Raw Track Settings</h2>
+    <pre id="rawInfo"></pre>
+  </div>
+
+  <script>
+    const startBtn   = document.getElementById('startBtn');
+    const verdictEl  = document.getElementById('verdict');
+    const statsCard  = document.getElementById('statsCard');
+    const statGrid   = document.getElementById('statGrid');
+    const vizCard    = document.getElementById('vizCard');
+    const rawCard    = document.getElementById('rawCard');
+    const rawInfo    = document.getElementById('rawInfo');
+    const canvasL    = document.getElementById('canvasL');
+    const canvasR    = document.getElementById('canvasR');
+    const errorMsg   = document.getElementById('errorMsg');
+    const ctxL       = canvasL.getContext('2d');
+    const ctxR       = canvasR.getContext('2d');
+
+    let animId = null;
+
+    startBtn.addEventListener('click', async () => {
+      startBtn.disabled = true;
+      startBtn.textContent = 'Requesting…';
+      errorMsg.style.display = 'none';
+
+      try {
+        const constraints = {
+          audio: {
+            channelCount: { ideal: 2 },
+            echoCancellation: false,
+            noiseSuppression: false,
+            autoGainControl: false,
+            sampleRate: { ideal: 48000 },
+          }
+        };
+
+        const stream = await navigator.mediaDevices.getUserMedia(constraints);
+        startBtn.textContent = 'Active';
+
+        const track    = stream.getAudioTracks()[0];
+        const settings = track.getSettings();
+        const caps     = track.getCapabilities ? track.getCapabilities() : {};
+
+        const audioCtx = new AudioContext();
+        const source   = audioCtx.createMediaStreamSource(stream);
+
+        // Always create splitter for 2 channels
+        const splitter = audioCtx.createChannelSplitter(2);
+        source.connect(splitter);
+
+        const analyserL = audioCtx.createAnalyser();
+        const analyserR = audioCtx.createAnalyser();
+        analyserL.fftSize = 1024;
+        analyserR.fftSize = 1024;
+
+        splitter.connect(analyserL, 0);
+        splitter.connect(analyserR, 1);
+
+        const actualChannels = settings.channelCount ?? source.channelCount;
+
+        // Verdict
+        verdictEl.style.display = 'block';
+        if (actualChannels >= 2) {
+          verdictEl.textContent  = 'STEREO INPUT CONFIRMED ✓';
+          verdictEl.className    = 'stereo';
+        } else if (actualChannels === 1) {
+          verdictEl.textContent  = 'MONO ONLY — Browser collapsed to 1 channel ✗';
+          verdictEl.className    = 'mono';
+        } else {
+          verdictEl.textContent  = 'UNKNOWN — Could not determine channel count';
+          verdictEl.className    = 'unknown';
+        }
+
+        // Stats
+        const stats = [
+          { label: 'Actual Channels',   value: actualChannels,
+            cls: actualChannels >= 2 ? 'good' : actualChannels === 1 ? 'warn' : 'dim' },
+          { label: 'Sample Rate',       value: (settings.sampleRate ?? audioCtx.sampleRate) + ' Hz' },
+          { label: 'AudioContext Rate', value: audioCtx.sampleRate + ' Hz' },
+          { label: 'Source Channels',   value: source.channelCount },
+          { label: 'Device',            value: track.label || 'Unknown', wide: true },
+          { label: 'Track State',       value: track.readyState,
+            cls: track.readyState === 'live' ? 'good' : 'warn' },
+          { label: 'Track Kind',        value: track.kind },
+          { label: 'Muted',             value: track.muted ? 'Yes' : 'No',
+            cls: track.muted ? 'warn' : 'good' },
+        ];
+
+        statsCard.style.display = 'block';
+        statGrid.innerHTML = stats.map(s => `
+          <div class="stat${s.wide ? ' wide' : ''}">
+            <div class="label">${s.label}</div>
+            <div class="value ${s.cls || ''}">${s.value}</div>
+          </div>`).join('');
+
+        // Raw settings
+        const rawData = {
+          trackSettings:  settings,
+          trackCapabilities: caps,
+          audioContextState: {
+            sampleRate: audioCtx.sampleRate,
+            state: audioCtx.state,
+            baseLatency: audioCtx.baseLatency,
+            outputLatency: audioCtx.outputLatency,
+            destination: {
+              channelCount: audioCtx.destination.channelCount,
+              maxChannelCount: audioCtx.destination.maxChannelCount,
+            }
+          },
+          sourceNode: {
+            channelCount: source.channelCount,
+            channelCountMode: source.channelCountMode,
+          }
+        };
+        rawCard.style.display = 'block';
+        rawInfo.textContent = JSON.stringify(rawData, null, 2);
+
+        // Waveform visualiser
+        vizCard.style.display = 'block';
+        const bufL = new Float32Array(analyserL.fftSize);
+        const bufR = new Float32Array(analyserR.fftSize);
+
+        function drawWave(canvas, ctx, buf, color) {
+          const W = canvas.width;
+          const H = canvas.height;
+          ctx.clearRect(0, 0, W, H);
+          ctx.fillStyle = '#111118';
+          ctx.fillRect(0, 0, W, H);
+
+          // Centre line
+          ctx.strokeStyle = '#2a2a38';
+          ctx.lineWidth = 1;
+          ctx.beginPath();
+          ctx.moveTo(0, H / 2);
+          ctx.lineTo(W, H / 2);
+          ctx.stroke();
+
+          // Waveform
+          ctx.strokeStyle = color;
+          ctx.lineWidth = 1.5;
+          ctx.beginPath();
+          const step = W / buf.length;
+          for (let i = 0; i < buf.length; i++) {
+            const x = i * step;
+            const y = (1 - buf[i]) * H / 2;
+            i === 0 ? ctx.moveTo(x, y) : ctx.lineTo(x, y);
+          }
+          ctx.stroke();
+        }
+
+        function loop() {
+          analyserL.getFloatTimeDomainData(bufL);
+          analyserR.getFloatTimeDomainData(bufR);
+          drawWave(canvasL, ctxL, bufL, '#60a5fa');
+          drawWave(canvasR, ctxR, bufR, '#f87171');
+          animId = requestAnimationFrame(loop);
+        }
+        loop();
+
+      } catch (err) {
+        startBtn.disabled = false;
+        startBtn.textContent = 'Request Microphone Access';
+        errorMsg.style.display = 'block';
+        errorMsg.textContent = `Error: ${err.name} — ${err.message}`;
+      }
+    });
+  </script>
+</body>
+</html>
